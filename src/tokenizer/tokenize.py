@@ -7,6 +7,7 @@ import json
 
 from common.logger import get_logger
 from common.progress import progress_bar
+from common.idempotence import get_config_hash
 from common.paths import cleaned_source_split_dir
 
 logger = get_logger(__name__)
@@ -113,6 +114,7 @@ def run_tokenization(tokenizer: PreTrainedTokenizerFast, base_dir: Path, config)
     val_stats = tokenize_split(tokenizer, base_dir, config, "val", dtype)
 
     return {
+        "config_hash": get_config_hash(config),
         "tokenizer_vocab_size": vocab_size,
         "dtype": str(dtype),
         "train": train_stats,

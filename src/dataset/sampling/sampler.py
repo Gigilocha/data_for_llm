@@ -4,8 +4,16 @@ import zlib
 from ..cleaning.cleaner import Cleaner
 from ..io.writer import Writer
 from dataset.io.loader import load_documents
+from dataset.cleaning.dedup import ExactDeduplicator, FuzzyDeduplicator
 
 
+'''
+Заметка: 
+
+'''
+
+
+# Функция семплирования
 def sample_source(
     source_cfg: dict,
     lang_cfg: dict,
@@ -16,6 +24,8 @@ def sample_source(
     val_writer: Writer,
     val_split_ratio: float,
     split_salt: str,
+    exact_dedup: ExactDeduplicator | None = None,
+    fuzzy_dedup: FuzzyDeduplicator | None = None,
     token: str | None = None,
 ) -> dict[str, dict[str, int]]:
 
@@ -24,10 +34,7 @@ def sample_source(
     val_chars = 0
     val_docs = 0
 
-    # Если остаток меньше этого порога — считаем бюджет добитым
-    # Берем 0.1% от бюджета, но не меньше 1000 символов
     MIN_REMAINING = max(1000, budget_chars // 1000)
-    # Сколько раз подряд мы можем пропустить документ из-за длины
     MAX_MISSES = 500
     misses = 0
 
@@ -40,26 +47,30 @@ def sample_source(
         used = train_chars + val_chars
         remaining = budget_chars - used
 
-        # 1. Проверка на "добитость" бюджета
         if remaining < MIN_REMAINING:
             break
 
-        # 2. Очистка
         text = cleaner.clean(doc.text)
         if text is None:
             continue
 
-        # 3. Проверка размера документа
+        # Дедупликация
+        if exact_dedup is not None:
+            if exact_dedup.is_duplicate(text):
+                continue
+
+        if fuzzy_dedup is not None:
+            if fuzzy_dedup.is_duplicate(text):
+                continue
+
         if len(text) > remaining:
             misses += 1
             if misses >= MAX_MISSES:
                 break
             continue
 
-        # Документ влез — сбрасываем счетчик промахов
         misses = 0
 
-        # 4. Распределение в train/val
         bucket = zlib.crc32(f"{split_salt}{doc.id}".encode("utf-8")) % 100
         final = replace(doc, text=text)
 

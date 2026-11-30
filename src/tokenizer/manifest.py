@@ -9,9 +9,9 @@ def build_tokenizer_manifest(
     sample_path: Path,
     actual_sample_chars: int,
     output_vocab_size: int,
-    evaluation_metrics: dict | None = None,  # <-- новый аргумент
+    evaluation_metrics: dict | None = None,  
+    config_hash: str,
 ) -> dict:
-    """Собирает манифест токенизатора, наследуя данные из конфигов."""
     
     languages = list(config.data.languages.keys())
     
@@ -24,6 +24,7 @@ def build_tokenizer_manifest(
 
     manifest = {
         "created_at": datetime.now(timezone.utc).isoformat(),
+        "config_hash": config_hash,
         "algorithm": "bpe",
         "library": "tokenizers",
         "type": "multilingual" if len(languages) > 1 else "monolingual",

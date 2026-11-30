@@ -1,6 +1,7 @@
 import json
 from transformers import PreTrainedTokenizerFast
 from common.config import get_config, get_env_settings
+from common.idempotence import get_config_hash
 from common.logger import get_logger
 from common.paths import tokenizer_dir
 from dataset.final_builder import build_final_dataset
@@ -29,6 +30,7 @@ def main():
     )
 
     manifest = {
+        "config_hash": get_config_hash(config),
         "target_tokens": total_target,
         "context_length": config.data.context_length,
         "train": {"actual_tokens": train_actual, "distribution": train_dist},

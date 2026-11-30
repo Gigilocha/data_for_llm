@@ -1,6 +1,7 @@
 from common.config import get_config, get_env_settings
 from common.logger import get_logger
 from common.paths import tokenizer_dir, tokenizer_sample_dir
+from common.idempotence import get_config_hash
 from dataset.io.slice_builder import build_tokenizer_sample
 from tokenizer.tokenizer import train_tokenizer, save_tokenizer
 from tokenizer.manifest import build_tokenizer_manifest, write_tokenizer_manifest
@@ -38,6 +39,7 @@ def main():
         sample_path=sample_path,
         actual_sample_chars=total_chars,
         output_vocab_size=tokenizer.vocab_size,
+        config_hash=get_config_hash(config)
     )
     write_tokenizer_manifest(out_dir, manifest)
     logger.info("Готово!")

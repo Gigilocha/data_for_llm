@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 
 from common.config import get_config, get_env_settings
 from common.logger import get_logger
+from common.idempotence import get_config_hash
 from common.paths import (
     cleaned_source_split_dir,
     cleaned_manifest_path,
@@ -15,7 +16,9 @@ from dataset.cleaning.manifest import (
     write_cleaned_manifest,
     write_dropped_samples,
 )
+from dataset.cleaning.dedup import ExactDeduplicator, FuzzyDeduplicator
 from dataset.sampling.budget import compute_budget
+
 
 
 # Создание логера
@@ -74,6 +77,10 @@ def main():
 
     shard_bytes = config.data.shard_size_mb * 1024 * 1024
 
+    # Дедупликатор 
+    exact_dedup = ExactDeduplicator()
+    fuzzy_dedup = FuzzyDeduplicator(threshold=0.8)
+
     # 5. цикл: lang → source → writers → sample → flush
     all_written: dict = {}
     all_planned: dict = {}
@@ -106,6 +113,8 @@ def main():
                 # min_length, max_length, on_too_long УДАЛЕНЫ
                 val_split_ratio=config.data.val_split_ratio,
                 split_salt=config.data.split_salt,
+                exact_dedup=exact_dedup,
+                fuzzy_dedup=fuzzy_dedup,
                 token=env.hf_token,
             )
 
@@ -156,6 +165,11 @@ def main():
         planned_by_lang=all_planned,
         shortfalls=all_shortfalls,
         writers=writers_summary,
+        config_hash=get_config_hash(config),
+        dedup_stats={  
+            "exact_dropped": exact_dedup.dropped,
+            "fuzzy_dropped": fuzzy_dedup.dropped,
+        }
     )
     write_cleaned_manifest(env.output_dir, manifest)
     write_dropped_samples(env.output_dir, cleaners)

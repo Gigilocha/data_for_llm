@@ -1,9 +1,20 @@
 import io
 import argparse
 from pathlib import Path
+import hashlib
+import json
 
 from common.config import get_config, get_env_settings
 from common.logger import get_logger
+from common.idempotence import get_config_hash, should_skip_stage, file_exists
+from common.paths import (
+    cleaned_manifest_path, 
+    tokenizer_manifest_path, 
+    tokenized_manifest_path, 
+    dataset_manifest_path,
+    tokenizer_dir 
+)
+
 
 # Импорты этапов
 from scripts.build_cleaned import main as run_cleaned
@@ -34,28 +45,42 @@ def main():
 
     config = get_config()
     env = get_env_settings()
+    current_hash = get_config_hash(config)
 
     logger.info("Запуск пайплайна. Этап: %s", args.stage)
 
-    if args.stage in ["cleaned", "all"]:
-        logger.info("--- ЭТАП A: ОЧИСТКА И СБОР ДАННЫХ ---")
+    if should_skip_stage(cleaned_manifest_path(env.output_dir), current_hash):
+        logger.info("--- ЭТАП A: ОЧИСТКА (ПРОПУЩЕНА) ---")
+    else:
+        logger.info("--- ЭТАП A: ОЧИСТКА ---")
         run_cleaned()
-    
-    if args.stage in ["train_tokenizer", "all"]:
+
+    if should_skip_stage(tokenizer_manifest_path(env.output_dir), current_hash):
+        logger.info("--- ЭТАП B: ОБУЧЕНИЕ ТОКЕНИЗАТОРА (ПРОПУЩЕНА) ---")
+    else:
         logger.info("--- ЭТАП B: ОБУЧЕНИЕ ТОКЕНИЗАТОРА ---")
         run_tokenizer()
 
+    eval_path = tokenizer_dir(env.output_dir) / "evaluation.json"
     if args.stage in ["eval_tokenizer", "all"]:
-        logger.info("--- ЭТАП B.1: ОЦЕНКА ТОКЕНИЗАТОРА ---")
-        run_eval()
-
-    if args.stage in ["tokenize_data", "all"]:
+        if file_exists(eval_path):
+            logger.info("--- ЭТАП B.1: ОЦЕНКА ТОКЕНИЗАТОРА (ПРОПУЩЕНА) ---")
+        else:
+            logger.info("--- ЭТАП B.1: ОЦЕНКА ТОКЕНИЗАТОРА ---")
+            run_eval()
+    
+    # Для токенизации проверяем манифест в tokenized/
+    if should_skip_stage(tokenized_manifest_path(env.output_dir), current_hash):
+        logger.info("--- ЭТАП C: ТОКЕНИЗАЦИЯ ВСЕХ ДАННЫХ (ПРОПУЩЕНА) ---")
+    else:
         logger.info("--- ЭТАП C: ТОКЕНИЗАЦИЯ ВСЕХ ДАННЫХ ---")
         run_tokenize()
 
-    if args.stage in ["build_dataset", "all"]:
-        logger.info("--- ЭТАП D: СБОРКА ФИНАЛЬНОГО ДАТАСЕТА ---")
-        run_build_dataset()
+    if should_skip_stage(dataset_manifest_path(env.output_dir), current_hash):
+        logger.info("--- ЭТАП D: СБОРКА ДАТАСЕТА (ПРОПУЩЕНА) ---")
+    else:
+        logger.info("--- ЭТАП D: СБОРКА ДАТАСЕТА ---")
+        run_build_dataset()  
 
     logger.info("Пайплайн завершен!")
 

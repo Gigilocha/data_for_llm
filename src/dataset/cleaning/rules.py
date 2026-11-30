@@ -5,6 +5,7 @@ import fasttext
 import os
 from functools import lru_cache
 from pathlib import Path
+import hashlib
 from common.config import get_env_settings
 
 
@@ -177,6 +178,18 @@ def collapse_repeats(text: str, max_run: int = 3) -> str | None:
     return t if t.strip() else None
 
 
+'''
+Фильтр качества текста по доле букв. 
+Смысл: отсечь документы, где букв меньше порога — таблицы чисел, логи,
+    строки из знаков, base64, разметка. Пробелы в visible не входят,
+    поэтому длинные отступы не занижают оценку.
+'''
+def quality(text: str, min_alpha_ratio: float = 0.6) -> str | None:
+    letters = sum(c.isalpha() for c in text)
+    visible = sum(not c.isspace() for c in text) or 1
+    return text if letters / visible >= min_alpha_ratio else None
+
+
 # Определение языка документа.
 '''
 Ленивая загрузка fasttext-модели (lru_cache, maxsize=1) — файл читается
@@ -223,15 +236,3 @@ def language_id(text: str, expected_lang: str, min_confidence: float, sample_cha
     if detected != expected_lang:
         return None
     return text
-
-
-'''
-Фильтр качества текста по доле букв. 
-Смысл: отсечь документы, где букв меньше порога — таблицы чисел, логи,
-    строки из знаков, base64, разметка. Пробелы в visible не входят,
-    поэтому длинные отступы не занижают оценку.
-'''
-def quality(text: str, min_alpha_ratio: float = 0.6) -> str | None:
-    letters = sum(c.isalpha() for c in text)
-    visible = sum(not c.isspace() for c in text) or 1
-    return text if letters / visible >= min_alpha_ratio else None

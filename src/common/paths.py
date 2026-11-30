@@ -73,6 +73,10 @@ def run_manifest_path(base: Path, run_id: str) -> Path:
     return base / RUNS_DIR / run_id / MANIFEST_NAME
 
 
+def tokenized_manifest_path(base: Path) -> Path:
+    return base / "tokenized" / "manifest.json"
+
+
 def dropped_samples_dir(base: Path, lang: str) -> Path:
     return base / CLEANED_DIR / "dropped_samples" / lang
 
