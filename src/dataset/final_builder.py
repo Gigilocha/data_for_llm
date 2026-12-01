@@ -10,6 +10,7 @@ from .io.shuffle_buffer import ShuffleBuffer
 
 logger = get_logger(__name__)
 
+
 def _read_tokenized_docs(path: Path, source_name: str, lang: str) -> Generator[dict, None, None]:
     if not path.exists():
         return
@@ -22,6 +23,13 @@ def _read_tokenized_docs(path: Path, source_name: str, lang: str) -> Generator[d
                 "source": source_name,
                 "language": lang,
             }
+
+
+def _chain_sources(base_dir: Path, lang: str, sources: list, split: str) -> Generator[dict, None, None]:
+    """Объединяет все источники одного языка в один генератор."""
+    for source in sources:
+        path = tokenized_source_split_dir(base_dir, lang, source.name, split)
+        yield from _read_tokenized_docs(path, source.name, lang)
 
 
 def build_final_dataset(
@@ -47,11 +55,10 @@ def build_final_dataset(
         for src in cfg.sources
     }
 
+    # ИСПОЛЬЗУЕМ _chain_sources
     lang_iters = {}
     for lang, lang_cfg in languages_cfg.items():
-        for source in lang_cfg.sources:
-            path = tokenized_source_split_dir(base_dir, lang, source.name, split)
-            lang_iters[lang] = _read_tokenized_docs(path, source.name, lang)
+        lang_iters[lang] = _chain_sources(base_dir, lang, lang_cfg.sources, split)
 
     active_langs = list(lang_iters.keys())
     buffer = ShuffleBuffer(max_size=buffer_size, seed=42)
@@ -71,11 +78,9 @@ def build_final_dataset(
 
             tokens = [tokenizer.bos_token_id] + doc["tokens"] + [tokenizer.eos_token_id]
             
-            # Если добавление документа превысит бюджет, пропускаем
             if written_tokens[lang] + len(tokens) > lang_budgets[lang]:
                 continue 
             
-            # Кидаем в буфер
             for buffered_doc in buffer.add({
                 "id": doc["id"],
                 "tokens": tokens,
@@ -84,9 +89,8 @@ def build_final_dataset(
             }):
                 doc_lang = buffered_doc["language"]
                 
-                # ПРОВЕРКА БЮДЖЕТА ПРИ ВЫДАЧЕ ИЗ БУФЕРА
                 if written_tokens[doc_lang] + len(buffered_doc["tokens"]) > lang_budgets[doc_lang]:
-                    continue  # Пропускаем, если уже набрали
+                    continue
                 
                 writer.add_document(
                     buffered_doc["id"],
@@ -102,7 +106,6 @@ def build_final_dataset(
                 source_stats[src_key]["tokens"] += len(buffered_doc["tokens"])
                 source_stats[src_key]["docs"] += 1
 
-        # Сбрасываем остатки буфера
         for buffered_doc in buffer.flush_all():
             doc_lang = buffered_doc["language"]
             

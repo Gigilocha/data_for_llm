@@ -5,9 +5,7 @@ import pyarrow.parquet as pq
 from typing import List
 from common.logger import get_logger
 
-
 logger = get_logger(__name__)
-
 
 class BinWriter:
     def __init__(self, bin_path: Path, idx_path: Path, dtype: str = "int16"):
@@ -32,6 +30,9 @@ class BinWriter:
             ("start_offset", pa.int64()),
             ("length", pa.int32()),
         ])
+        
+        # Создаем ParquetWriter один раз
+        self.idx_writer = None 
         
         logger.info("BinWriter инициализирован: %s", bin_path)
 
@@ -64,12 +65,13 @@ class BinWriter:
         table = pa.Table.from_pylist(self.idx_buffer, schema=self.idx_schema)
         
         try:
-            if not self.idx_path.exists():
-                pq.write_table(table, self.idx_path)
-            else:
-                existing = pq.read_table(self.idx_path)
-                combined = pa.concat_tables([existing, table])
-                pq.write_table(combined, self.idx_path)
+            # Если writer еще не создан, создаем его
+            if self.idx_writer is None:
+                self.idx_writer = pq.ParquetWriter(self.idx_path, self.idx_schema)
+            
+            # Просто дописываем данные
+            self.idx_writer.write_table(table)
+            
         except Exception as e:
             logger.error("Ошибка записи индекса %s: %s", self.idx_path, e)
             raise
@@ -79,4 +81,9 @@ class BinWriter:
     def close(self):
         self.bin_file.close()
         self._flush_idx()
+        
+        # Закрываем writer, чтобы файл корректно сохранился
+        if self.idx_writer is not None:
+            self.idx_writer.close()
+            
         logger.info("BinWriter закрыт. Всего токенов: %d, документов: %d", self.total_tokens, self.total_docs)

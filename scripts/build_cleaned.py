@@ -11,7 +11,7 @@ from common.paths import (
 from dataset.cleaning.pipeline import build_cleaners
 from dataset.io.writer import Writer
 from dataset.sampling.sampler import sample_source
-from dataset.cleaning.manifest import (
+from manifest.cleaning_manifest import (
     build_cleaned_manifest,
     write_cleaned_manifest,
     write_dropped_samples,

@@ -4,7 +4,7 @@ from common.paths import tokenizer_dir, tokenizer_sample_dir
 from common.idempotence import get_config_hash
 from dataset.io.slice_builder import build_tokenizer_sample
 from tokenizer.tokenizer import train_tokenizer, save_tokenizer
-from tokenizer.manifest import build_tokenizer_manifest, write_tokenizer_manifest
+from manifest.tokenizer_manifest import build_tokenizer_manifest, write_tokenizer_manifest
 from common.progress import progress_bar
 from datasets import Dataset
 import json

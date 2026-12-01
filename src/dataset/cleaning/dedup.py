@@ -1,5 +1,8 @@
 import hashlib
 from typing import Set
+from common.logger import get_logger
+
+logger = get_logger(__name__)
 
 
 ''' 
@@ -17,15 +20,18 @@ def hash_exact(text: str) -> str | None:
 class ExactDeduplicator:
     def __init__(self):
         self.seen_hashes: set[str] = set()
-        self.seen_hashes = set()
         self.dropped = 0
 
-    # Принимает хеш. Возвращает True, если дубликат.
-    def is_duplicate(self, text_hash: str) -> bool:
-        if text_hash in self.seen_hashes:
+    def is_duplicate(self, text: str) -> bool:
+        h = hash_exact(text)
+        if h is None:
+            return False  
+            
+        if h in self.seen_hashes:
             self.dropped += 1 
             return True
-        self.seen_hashes.add(text_hash)
+            
+        self.seen_hashes.add(h)
         return False
 
 
@@ -46,17 +52,17 @@ def hash_ngrams(text: str, n: int = 5) -> set[str] | None:
 
 # Класс дедупликатора по хешам
 class FuzzyDeduplicator:
-    def __init__(self, threshold: float = 0.8):
+    def __init__(self, threshold: float = 0.8, max_size: int = 1_000_000):
         self.seen_ngrams: Set[str] = set()
         self.threshold = threshold
         self.dropped = 0
+        self.max_size = max_size  # <--- ЛИМИТ ПАМЯТИ (кол-во n-грамм)
 
     def is_duplicate(self, text: str) -> bool:
         ngrams = hash_ngrams(text)
         if not ngrams:
-            return False  # слишком короткий текст, не дубликат
+            return False
             
-        # Считаем, сколько н-грамм уже встречались
         overlap = len(ngrams.intersection(self.seen_ngrams))
         ratio = overlap / len(ngrams)
         
@@ -64,6 +70,13 @@ class FuzzyDeduplicator:
             self.dropped += 1
             return True
             
-        # Добавляем новые н-граммы в глобальный пул
-        self.seen_ngrams.update(ngrams)
+        # Если мы еще не достигли лимита, добавляем новые n-граммы
+        if len(self.seen_ngrams) < self.max_size:
+            self.seen_ngrams.update(ngrams)
+        else:
+            # (Опционально) Логируем один раз, когда память переполнилась
+            if len(self.seen_ngrams) == self.max_size:
+                logger.warning("FuzzyDeduplicator: достигнут лимит памяти (%d n-грамм). Новые не добавляются.", self.max_size)
+                self.max_size += 1  # чтобы лог не спамил каждый раз
+
         return False
