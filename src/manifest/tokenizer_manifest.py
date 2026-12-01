@@ -3,6 +3,13 @@ from pathlib import Path
 import json
 import hashlib
 
+
+'''
+Заметка:
+    Файл manifest создает json файл манифеста стадии очистки. Сохраняет значения во время очистки.
+'''
+
+
 def build_tokenizer_manifest(
     *,
     config,

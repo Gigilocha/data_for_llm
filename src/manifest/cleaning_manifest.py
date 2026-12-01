@@ -7,7 +7,7 @@ from common.paths import cleaned_manifest_path, dropped_samples_dir
 
 '''
 Заметка:
-    Файл manifest создает json файл манифеста стадии очистки. Сохраняет значения во время очистки
+    Файл manifest создает json файл манифеста стадии очистки. Сохраняет значения во время очистки.
 '''
 
 

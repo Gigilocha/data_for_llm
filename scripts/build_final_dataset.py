@@ -1,10 +1,11 @@
-import json
 from transformers import PreTrainedTokenizerFast
 from common.config import get_config, get_env_settings
 from common.idempotence import get_config_hash
 from common.logger import get_logger
 from common.paths import tokenizer_dir
 from dataset.final_builder import build_final_dataset
+from dataset.evaluate import verify_dataset_integrity  # <--- ИМПОРТ
+from manifest.dataset_manifest import build_dataset_manifest, write_dataset_manifest
 
 logger = get_logger(__name__)
 
@@ -29,14 +30,25 @@ def main():
         config.data.languages, config.data.context_length, buffer_size=10000
     )
 
-    manifest = {
-        "config_hash": get_config_hash(config),
-        "target_tokens": total_target,
-        "context_length": config.data.context_length,
-        "train": {"actual_tokens": train_actual, "distribution": train_dist},
-        "val": {"actual_tokens": val_actual, "distribution": val_dist},
-    }
-    manifest_path = env.output_dir / "dataset" / "manifest.json"
-    manifest_path.parent.mkdir(parents=True, exist_ok=True)
-    manifest_path.write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
-    logger.info("Готово! Манифест записан в %s", manifest_path)
+    # --- ПРОВЕРКА ЦЕЛОСТНОСТИ ---
+    logger.info("=== Проверка целостности датасета ===")
+    dataset_dir = env.output_dir / "dataset"
+    verify_dataset_integrity(dataset_dir, "train", train_actual)
+    verify_dataset_integrity(dataset_dir, "val", val_actual)
+
+    # --- МАНИФЕСТ ---
+    manifest = build_dataset_manifest(
+        config_hash=get_config_hash(config),
+        target_tokens=total_target,
+        context_length=config.data.context_length,
+        train_actual=train_actual,
+        train_dist=train_dist,
+        val_actual=val_actual,
+        val_dist=val_dist,
+    )
+    write_dataset_manifest(env.output_dir, manifest)
+    logger.info("Готово!")
+
+
+if __name__ == "__main__":
+    main()

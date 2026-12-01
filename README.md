@@ -1,184 +1,290 @@
-# Data for LLM: End-to-End Data Preparation Pipeline
+# Data-for-LLM
 
-[![Python](https://img.shields.io/badge/Python-3.12+-blue.svg)](https://www.python.org/)
-[![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE.txt)
-[![uv](https://img.shields.io/badge/package%20manager-uv-black)](https://github.com/astral-sh/uv)
+Пайплайн для автоматической подготовки данных для обучения языковых моделей (LLM). 
+Превращает сырые тексты из интернета (или локальных файлов) в готовый бинарный датасет, который можно сразу подавать в модель.
 
-A professional, reproducible, and scalable data preparation pipeline for training Large Language Models (LLMs).  
-From raw text to an optimized binary dataset with full control over language ratios, data sources, and token budgets.
+## 🎯 Зачем это нужно?
+Обучение LLM требует огромного количества чистых данных. Этот проект берет на себя всю рутину:
+- Скачивает данные из HuggingFace или берет локальные файлы.
+- Очищает текст от HTML, мусора и дубликатов.
+- Обучает собственный BPE-токенизатор под твои языки.
+- Собирает всё в единый бинарный файл (`data.bin`) с правильным перемешиванием (Shuffle).
 
-## Project Goal
-
-To achieve **complete control over training data** for LLMs. The pipeline enables assembling a unified, cleaned dataset from open or local sources, training a custom tokenizer tailored to it, and building the final flat dataset with strict adherence to token quotas.
-
-The entire workflow is reproducible, well-documented, and backed by hash-verified manifests.
-
-> **Philosophy:** At constrained model scales (e.g., 126M–1B parameters), data quality matters far more than sheer quantity. This pipeline follows a "thought → code" principle—built from first principles using industry best practices rather than blind copy-pasting.
-
----
-
-## Key Features
-
-- **Idempotency** — Every stage verifies hashes of input data and configurations. If nothing has changed, the stage is skipped.
-- **Memory Efficiency** — Streaming processing powered by PyArrow and Parquet keeps memory usage strictly bounded by batch size.
-- **Precise Ratio Control** — Weighted Round-Robin + ShuffleBuffer ensure the final dataset strictly matches target proportions.
-- **Strict Budget Enforcement** — Dataset assembly stops precisely upon reaching `target_tokens`.
-- **Detailed Telemetry** — Each stage generates a `manifest.json` containing comprehensive statistics and metadata.
-- **Cross-Platform Support** — Reliable UTF-8 handling across operating systems (including Windows).
+## ✨ Ключевые особенности
+- **4 чистые стадии**: Очистка → Токенизатор → Токенизация → Сборка датасета.
+- **Идемпотентность**: Если данные уже скачаны и обработаны, пайплайн пропустит этап (по хешу конфига).
+- **Умная дедупликация**: Точная (по хешу текста) и неточная (по N-граммам) для удаления копий.
+- **Weighted Round-Robin**: Идеальное соблюдение пропорций между языками и источниками.
+- **Поддержка локальных данных**: Можно обучаться на своих `.parquet` файлах, не скачивая интернет.
+- **Манифесты**: Каждый этап оставляет «паспорт» с метриками и распределением данных.
 
 ---
 
-## Pipeline Architecture
+## 🏗 Как устроен пайплайн (4 стадии)
 
-The pipeline consists of three independent yet interconnected stages:
+Пайплайн запускается одной командой и проходит 4 этапа:
 
+### Этап 1: Очистка (`--stage cleaned`)
+- Читает сырые данные (HF или локальные).
+- Очищает текст (HTML, пробелы, невидимые символы, мусор).
+- Удаляет дубликаты (глобально между всеми источниками).
+- Сохраняет очищенные тексты по папкам `output/cleaned/{lang}/{source}/`.
+
+### Схема 1 этапа:
 ```mermaid
-graph TD
-    subgraph S1["Stage 1: RAW → CLEAN"]
-        A1["Sources: JSONL / Parquet"] --> A2("Load with limits & seed")
-        A2 --> A3{"Cleaning Profile"}
-        A3 -->|"Prose"| A4["Normalization, quality heuristics"]
-        A3 -->|"Code"| A5["Code-specific cleaning rules"]
-        A4 --> A6["Global hash-based deduplication"]
-        A5 --> A6
-        A6 --> A7[("CLEAN: Parquet shards")]
-        A7 -.-> M1["manifest_clean.json"]
-    end
+flowchart TD
+    %% Стили
+    classDef input fill:#f9f,stroke:#333,stroke-width:2px;
+    classDef process fill:#bbf,stroke:#333,stroke-width:2px;
+    classDef storage fill:#bfb,stroke:#333,stroke-width:2px;
+    classDef check fill:#fbb,stroke:#333,stroke-width:2px;
 
-    subgraph S2["Stage 2: CLEAN → TOKENIZER"]
-        A7 --> B1["Stratified data slice"]
-        B1 --> B2("Train BPE tokenizer")
-        B2 --> B3{"Evaluation: round-trip, fertility, compression"}
-        B3 --> B4[("Tokenizer: model.json")]
-        B4 -.-> M2["manifest_tokenizer.json"]
-    end
+    %% Источники
+    HF["HuggingFace Dataset\n(Стримминг)"]:::input
+    Local["Локальный файл\n(.parquet)"]:::input
+    
+    %% Основной поток
+    Loader["Loader\n(итератор)"]:::process
+    
+    HF -->|kind: hf| Loader
+    Local -->|kind: local| Loader
+    
+    Loader -->|Document| Cleaner["Cleaner\n(14 правил очистки)"]:::process
+    
+    Cleaner -->|Очищенный текст| Dedup{"Дедупликатор?"}:::check
+    
+    Dedup -->|Нет| Split{"Train/Val\nSplit?"}:::check
+    Dedup -->|Да| Drop1["Удаление дубликата"]:::process
+    
+    Split -- "crc32 % 100 < ratio" --> Val["Val Writer"]:::storage
+    Split -->|Иначе| Train["Train Writer"]:::storage
+    
+    Train -->|Parquet| Storage[("output/cleaned/\nlang/source/train/")]:::storage
+    Val -->|Parquet| Storage
+    
+    %% Манифест
+    Storage --> Manifest["Генерация\nmanifest.json"]:::process
+    Manifest --> FinalManifest[("output/cleaned/\nmanifest.json")]:::storage
+```
 
-    subgraph S3["Stage 3: CLEAN + TOKENIZER → FINAL DATASET"]
-        A7 --> C1["Streaming document tokenization"]
-        B4 --> C1
-        C1 --> C2{"Weighted Round-Robin + ShuffleBuffer"}
-        C2 --> C3["Build flat binary: data.bin + index.parquet"]
-        C3 --> C4["Hash-based train / val split by ID"]
-        C4 --> C5[("FINAL: Ready dataset")]
-        C5 -.-> M3["manifest_dataset.json"]
-    end
+### Этап 2: Токенизатор (`--stage tokenizer`)
+- Берет срез (например, 2 млн символов) из очищенных данных.
+- Обучает BPE-токенизатор (через `tokenizers` от HuggingFace).
+- Оценивает качество (compression ratio, roundtrip).
+- Сохраняет токенизатор в `output/tokenizer/`.
 
-    M1 -. "Idempotency: skip on matching hashes" .-> S1
-    M2 -. "Idempotency" .-> S2
-    M3 -. "Idempotency" .-> S3
+Схема 2 этапа:
+```mermaid
+flowchart TD
+    %% Стили
+    classDef input fill:#f9f,stroke:#333,stroke-width:2px;
+    classDef process fill:#bbf,stroke:#333,stroke-width:2px;
+    classDef storage fill:#bfb,stroke:#333,stroke-width:2px;
+    classDef check fill:#fbb,stroke:#333,stroke-width:2px;
 
-    classDef artifact fill:#d4edda,stroke:#28a745,stroke-width:2px;
-    classDef manifest fill:#fff3cd,stroke:#ffc107,stroke-width:2px,stroke-dasharray: 4 2;
-    class A7,B4,C5 artifact;
-    class M1,M2,M3 manifest;
+    %% Входные данные
+    Cleaned["(output/cleaned/\nlang/source/train/)"]:::storage
+    
+    %% Основной поток
+    SliceBuilder["Slice Builder\n(Сбор среза по языкам)"]:::process
+    Cleaned -->|"Читает Parquet"| SliceBuilder
+    
+    SliceBuilder -- "Список текстов\n(например, 2 млн символов)" --> SampleFile[(tokenizer_sample/\nsample.parquet)]:::storage
+    
+    %% Обучение
+    Trainer["train_tokenizer\n(Обучение BPE)"]:::process
+    SampleFile -->|"Читает тексты"| Trainer
+    
+    Trainer -->|"Создает"| TokenizerObj["Объект Tokenizer\n(vocab_size=2000)"]:::process
+    
+    %% Оценка
+    Evaluator["evaluate_tokenizer\n(Compression, Roundtrip)"]:::process
+    TokenizerObj -->|"Проверка"| Evaluator
+    
+    %% Сохранение
+    TokenizerObj -->|"Save Pretrained"| TokDir[(output/tokenizer/\ntokenizer.json)]:::storage
+    Evaluator -->|"Метрики"| Manifest["Генерация\nmanifest.json"]:::process
+    
+    TokDir --> Manifest
+    Manifest --> FinalManifest[(output/tokenizer/\nmanifest.json)]:::storage
+```
+
+### Этап 3: Токенизация (`--stage tokenize_data`)
+- Читает все очищенные тексты.
+- Переводит их в токены (числа) с помощью обученного токенизатора.
+- Сохраняет токенизированные данные в `output/tokenized/`.
+
+Схема 3 этапа:
+```mermaid
+flowchart TD
+    %% Стили
+    classDef input fill:#f9f,stroke:#333,stroke-width:2px;
+    classDef process fill:#bbf,stroke:#333,stroke-width:2px;
+    classDef storage fill:#bfb,stroke:#333,stroke-width:2px;
+    classDef check fill:#fbb,stroke:#333,stroke-width:2px;
+
+    %% Входные данные
+    Cleaned[(output/cleaned/\nlang/source/train/)]:::storage
+    TokDir[(output/tokenizer/\ntokenizer.json)]:::storage
+    
+    %% Основной поток
+    Loader[Загрузка токенизатора]:::process
+    TokDir --> Loader
+    
+    Reader[Итератор по очищенным данным]:::process
+    Cleaned -- "Читает Parquet" --> Reader
+    
+    Loader -- "Передает объект" --> Encoder[Кодирование текста\nв токены]:::process
+    Reader -- "Передает текст" --> Encoder
+    
+    Encoder -- "Список токенов" --> TypeCheck{dtype?}:::check
+    
+    TypeCheck -- "vocab < 65536" --> Int16[int16]:::process
+    TypeCheck -- "vocab >= 65536" --> Int32[int32]:::process
+    
+    Int16 --> Writer[Запись в новый Parquet]:::process
+    Int32 --> Writer
+    
+    Writer -- "Пишет токены" --> Tokened[(output/tokenized/\nlang/source/train/)]:::storage
+    
+    %% Статистика
+    Writer -- "Сбор статистики" --> Stats[Подсчет токенов\nи средней длины]:::process
+    Stats --> Manifest[Генерация\nmanifest.json]:::process
+    Manifest --> FinalManifest[(output/tokenized/\nmanifest.json)]:::storage
+```
+
+### Этап 4: Сборка датасета (`--stage build_dataset`)
+- Открывает потоки токенизированных данных.
+- Берет документы из языков в нужных пропорциях (Weighted Round-Robin).
+- Перемешивает через `ShuffleBuffer` и оборачивает в `BOS/EOS`.
+- Пишет финальный `data.bin` (сплошной поток токенов) и `index.parquet` (навигация по документам).
+- Проверяет целостность и пишет финальный манифест.
+
+Схема 4 этапа:
+```mermaid
+flowchart TD
+    %% Стили
+    classDef input fill:#f9f,stroke:#333,stroke-width:2px;
+    classDef process fill:#bbf,stroke:#333,stroke-width:2px;
+    classDef storage fill:#bfb,stroke:#333,stroke-width:2px;
+    classDef check fill:#fbb,stroke:#333,stroke-width:2px;
+
+    %% Входные данные
+    Tokened_RU[(output/tokenized/ru/...\ntrain/)]:::storage
+    Tokened_EN[(output/tokenized/en/...\ntrain/)]:::storage
+    Tokizer[(output/tokenizer/)]:::storage
+    
+    %% Основной поток
+    Tokizer -->|Загрузка| SystemInit[Инициализация\nBinWriter + ShuffleBuffer]:::process
+    
+    Tokened_RU -->|Поток 1| Chain_RU["Chain Sources\n(ru_web + ru_wiki)"]:::process
+    Tokened_EN -->|Поток 2| Chain_EN["Chain Sources\n(en_web)"]:::process
+    
+    Chain_RU -->|Документ 1| RR["Weighted Round-Robin\n(Кто отстает по бюджету?)"]:::check
+    Chain_EN -->|Документ 2| RR
+    
+    RR -- "Берем документ\nиз отстающего потока" --> Wrap[Обернуть в BOS/EOS]:::process
+    
+    Wrap -->|Токены| BufferCheck{Бюджет\nпревышен?}:::check
+    
+    BufferCheck -->|Да| Drop[Пропустить документ]:::process
+    BufferCheck -->|Нет| ShuffleBuf["ShuffleBuffer\n(Накопление и шафл)"]:::process
+    
+    ShuffleBuf -->|При заполнении| BinWrite["BinWriter\n(Запись в бинарник)"]:::process
+    
+    BinWrite -->|Токены| DataBin[(output/dataset/\ndata.bin)]:::storage
+    BinWrite -->|Смещения| IndexParquet[(output/dataset/\nindex.parquet)]:::storage
+    
+    %% Финализация
+    Chain_RU -->|Конец данных| Flush[Flush Buffer]:::process
+    Chain_EN -->|Конец данных| Flush
+    Flush -->|Остатки| BinWrite
+    
+    DataBin --> Verify["Проверка целостности\n(Sanity Check)"]:::check
+    IndexParquet --> Verify
+    
+    Verify -->|Успех| Manifest[Генерация\nmanifest.json]:::process
+    Manifest --> FinalManifest[(output/dataset/\nmanifest.json)]:::storage
 ```
 
 ---
 
-# Project Structure
+## 🚀 Быстрый старт
+
+1. **Установка зависимостей:**
+   ```
+   uv sync
+   ```
+
+2. Настройка .env:
+
+    Создай файл .env в корне и добавь токен HuggingFace (если качаешь оттуда):
+    ```
+    HF_TOKEN=hf_твой_токен
+    ```
+
+3. Настройка конфигов:
+
+    configs/data_config.yaml — какие языки, источники и сколько токенов качать.
+
+    configs/cleaning_config.yaml — какие правила очистки применять.
+
+    configs/tokenizer_config.yaml — размер словаря и параметры токенизатора.
+
+4. Запуск всего пайплайна:
+    ```
+    uv run scripts/pipeline.py --stage all
+    ```
+
+5. Запуск отдельной стадии:
+    ```
+    # Этап очистки
+    uv run scripts/pipeline.py --stage cleaned
+
+    # Этап токенизатора
+    uv run scripts/pipeline.py --stage tokenizer
+
+    # Этап токенизации
+    uv run scripts/pipeline.py --stage tokenize_data
+
+    # Этап сборки датасета
+    uv run scripts/pipeline.py --stage build_dataset
+    ```
+
+---
+
+## 📂 Структура проекта
+
 ```
-data_for_llm/
-├── configs/                # YAML configurations (sources, ratios, limits)
-├── scripts/                # CLI entry points
-│   ├── pipeline.py         # Main orchestrator
-│   ├── tokenize_cleaned.py
-│   └── build_final_dataset.py
-├── src/
-│   ├── common/             # Utilities (config, logger, paths)
-│   ├── dataset/            # Core data processing
-│   │   ├── io/
-│   │   ├── cleaning/
-│   │   └── sampling/
-│   └── tokenizer/          # Tokenizer training and validation
-├── tests/
-├── .env.example
-├── pyproject.toml
-└── uv.lock
+src/
+├── common/       # Конфиги, логгер, пути, хеширование
+├── dataset/      # Очистка, дедуп, сэмплинг, сборка бинарника
+├── tokenizer/    # Обучение и оценка токенизатора
+└── manifest/     # Сборка JSON-манифестов
+scripts/          # Скрипты запуска (pipeline.py и этапы)
+configs/          # YAML-конфиги
+tests/            # Тесты (unit, integration, e2e)
 ```
 
 ---
 
-# Installation
+## 🧪 Тестирование
 ```
-git clone https://github.com/Gigilocha/data_for_llm.git
-cd data_for_llm
-
-uv sync
-cp .env.example .env
-```
-
-### Edit the files in configs/ to match your data sources, proportions, and token budgets.
-
----
-
-# Usage
-
-### Full Pipeline
-```
-uv run scripts/pipeline.py --stage all
-```
-
-### Individual Stages
-```
-# Stage 1: Cleaning and deduplication
-uv run scripts/pipeline.py --stage cleaned
-
-# Stage 2: Tokenizer training
-uv run scripts/pipeline.py --stage tokenizer
-
-# Stage 3: Tokenization and final dataset assembly
-uv run scripts/pipeline.py --stage final
-```
-
----
-
-# Outputs
-```
-output/
-├── cleaned/          # Cleaned texts (parquet)
-├── tokenizer/        # tokenizer.json + manifest.json
-├── tokenized/        # Tokenized texts (parquet)
-└── dataset/
-    ├── train/
-    │   ├── data.bin
-    │   └── index.parquet
-    └── val/
-        └── ...
-```
-
----
-
-# Key Concepts
-
-| Concept | Concept |
-| --- | --- |
-| Character Budget | During the cleaning stage, text is collected based on character count (target_tokens × share × chars_per_token × overshoot)|
-| Token Budget | During the assembly stage, exactly target_tokens × share tokens are collected |
-| Weighted Round-Robin | Selects the next document from whichever language/source is furthest behind its target budget |
-| ShuffleBuffer | Accumulates documents, shuffles them, and yields batches without splitting individual documents|
-| BOS / EOS | Every document is wrapped in <|bos|> and <|eos|> tokens |
-
----
-
-# Testing
-```
-# Fast unit tests
+# Быстрые unit-тесты
 pytest -m unit
 
-# All tests
+# Полный прогон (включая e2e)
 pytest
 ```
 
 ---
 
-# License
+## Лицензия 
 
 MIT
 
 ---
 
-# Author
+## Автор 
 
-This project is developed as part of an independent deep dive into ML/LLM Engineering. Every component is implemented with a clear understanding of the "why" behind each design choice—without blind copy-pasting.
-
-Telegram: t.me/Gigilocha
+Gigilocha

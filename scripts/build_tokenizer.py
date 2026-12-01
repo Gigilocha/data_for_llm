@@ -1,11 +1,12 @@
+# scripts/build_tokenizer.py
 from common.config import get_config, get_env_settings
 from common.logger import get_logger
 from common.paths import tokenizer_dir, tokenizer_sample_dir
 from common.idempotence import get_config_hash
 from dataset.io.slice_builder import build_tokenizer_sample
 from tokenizer.tokenizer import train_tokenizer, save_tokenizer
+from tokenizer.evaluate import evaluate_tokenizer # <--- ИМПОРТ
 from manifest.tokenizer_manifest import build_tokenizer_manifest, write_tokenizer_manifest
-from common.progress import progress_bar
 from datasets import Dataset
 import json
 
@@ -33,13 +34,19 @@ def main():
     logger.info("3. Сохранение токенизатора...")
     save_tokenizer(tokenizer, out_dir)
 
+    logger.info("4. Оценка токенизатора...")
+    eval_metrics = evaluate_tokenizer(tokenizer, texts)
+    logger.info("   Compression Ratio: %s, Tokens per Word: %s", 
+                eval_metrics["compression_ratio"], eval_metrics["tokens_per_word"])
+
     # Манифест
     manifest = build_tokenizer_manifest(
         config=config,
         sample_path=sample_path,
         actual_sample_chars=total_chars,
         output_vocab_size=tokenizer.vocab_size,
-        config_hash=get_config_hash(config)
+        config_hash=get_config_hash(config),
+        evaluation_metrics=eval_metrics, # <--- ПЕРЕДАЕМ
     )
     write_tokenizer_manifest(out_dir, manifest)
-    logger.info("Готово!")
+    logger.info("Готово! Манифест записан.")
